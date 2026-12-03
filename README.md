@@ -30,6 +30,32 @@ PWA wajib pakai HTTPS. Tunnel sudah otomatis menyediakan itu.
 
 Jangan pasang Cloudflare Access di depannya. Halaman login Access bisa mengganggu request sync dan service worker. Endpoint `/api` sudah diproteksi token, dan file statis isinya cuma kode app.
 
+## Auto-deploy (push ke GitHub, otomatis jalan di exia)
+
+Pakai GitHub Actions dengan **self-hosted runner** di exia. Runner menghubungi GitHub dari dalam (outbound), jadi tidak perlu buka port atau mengatur webhook. Workflow-nya ada di `.github/workflows/deploy.yml`.
+
+Setup sekali di exia:
+
+```bash
+# 1. user runner harus boleh pakai docker (logout/login setelah ini)
+sudo usermod -aG docker $USER
+
+# 2. pasang runner: buka repo di GitHub → Settings → Actions → Runners → New self-hosted runner → Linux,
+#    jalankan perintah download dari halaman itu, lalu saat config tambahkan label "exia":
+./config.sh --url https://github.com/<user>/<repo> --token <token-dari-halaman-itu> --labels exia --unattended
+sudo ./svc.sh install && sudo ./svc.sh start   # jalan otomatis sebagai service
+
+# 3. siapkan folder app: cukup .env dan folder data, kodenya diambil otomatis saat deploy
+sudo mkdir -p /opt/shiori/data && sudo chown -R $USER /opt/shiori && sudo chown 1000:1000 /opt/shiori/data
+nano /opt/shiori/.env    # isi RAK_TOKEN dan RAK_PORT
+```
+
+Setelah itu, setiap `git push` ke `main` otomatis menjalankan deploy. Progres dan log-nya bisa dilihat di tab **Actions**. Deploy juga bisa dijalankan manual dari tab itu (*Run workflow*).
+
+Pengaman bawaan: deploy otomatis dibatalkan kalau `.env` atau `data/` ikut ter-commit, supaya file di server tidak tertimpa. Kedua path itu sudah ada di `.gitignore`.
+
+Catatan: self-hosted runner sebaiknya dipakai di **repo private**. Di repo publik, orang lain berpotensi menjalankan kode di server kamu lewat pull request.
+
 ## Pasang di iPad
 
 1. Buka `https://rak.hansprojects.com` di **Safari**.

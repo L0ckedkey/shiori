@@ -1,0 +1,9 @@
+# rahasia & data pribadi: jangan pernah masuk git
+.env
+data/
+
+# lain-lain
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
