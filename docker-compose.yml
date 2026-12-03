@@ -1,0 +1,12 @@
+services:
+  rak:
+    build: .
+    container_name: rak
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: 8080       # port di dalam container, jangan diubah
+    ports:
+      - "${RAK_PORT:-8090}:8080"   # port di host diatur lewat RAK_PORT di .env
+    volumes:
+      - ./data:/data   # database SQLite + cover; ini yang perlu di-backup
