@@ -147,6 +147,14 @@ async function runSync(manual) {
         if (state === 'done') { toast('PDF tersimpan di server'); await loadFiles(); refreshAll(); }
         if (state === 'error') { toast(err?.message || 'Upload PDF gagal'); await loadFiles(); refreshAll(); }
       },
+      onDownload: async (state, count) => {
+        if (state === 'start') toast(count > 1 ? `Mengunduh ${count} PDF untuk dibaca offline…` : 'Mengunduh PDF untuk dibaca offline…');
+        if (state === 'done') {
+          await loadFiles();
+          refreshAll();
+          if (count) toast(count > 1 ? `${count} PDF siap dibaca offline` : 'PDF siap dibaca offline');
+        }
+      },
     });
     S.syncError = '';
     if (manual) toast(r.skipped ? 'Token server belum diatur' : r.offline ? 'Sedang offline' : 'Sync selesai');
@@ -460,10 +468,20 @@ function openBook(id) {
     read() { if (!byId(id).fileId) ctl.close(); readBook(id); },
     'pdf-attach': () => pickPdf((files) => addPdfFiles(files, id), false),
     'pdf-offline': () => downloadPdf(id),
+    async 'pdf-upload'(el) {
+      const { token } = await config();
+      if (!token) { toast('Isi token server di Pengaturan dulu'); openSettings(); return; }
+      el.disabled = true;
+      await runSync(true);
+      el.disabled = false;
+    },
     async 'pdf-local-remove'() {
       const b = byId(id);
-      if (!confirm('Hapus salinan PDF di perangkat ini? File tetap ada di server dan bisa diunduh lagi.')) return;
+      if (!confirm('Hapus salinan PDF di perangkat ini? File tetap ada di server, dan tidak akan diunduh otomatis lagi kecuali kamu tekan "Simpan offline".')) return;
       await db.del('files', b.fileId);
+      const skip = new Set(await db.getMeta('noAutoDownload', []));
+      skip.add(b.fileId);
+      await db.setMeta('noAutoDownload', [...skip]);
       await loadFiles();
       refreshAll();
     },
@@ -560,6 +578,7 @@ function fileHTML(b) {
     <div class="group">
       <div class="row"><span style="display:flex;gap:10px;align-items:center;min-width:0">${icons.file}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.fileName || 'PDF')}</span></span><span class="value" style="flex:none">${b.fileSize ? fmtSize(b.fileSize) : ''}</span></div>
       <div class="row"><span>Lokasi</span><span class="value">${where}</span></div>
+      ${local === 0 ? '<button class="row" data-a="pdf-upload">Unggah ke server sekarang</button>' : ''}
       ${local === undefined ? '<button class="row" data-a="pdf-offline">Simpan offline di perangkat ini</button>' : ''}
       ${local === 1 ? '<button class="row" data-a="pdf-local-remove">Hapus dari perangkat ini</button>' : ''}
       <button class="row" data-a="pdf-attach">Ganti PDF</button>
@@ -1022,6 +1041,7 @@ async function downloadPdf(id) {
   try {
     const blob = await (await api(`/api/files/${b.fileId}`)).blob();
     await db.put('files', { id: b.fileId, blob, name: b.fileName, uploaded: 1 });
+    await db.setMeta('noAutoDownload', (await db.getMeta('noAutoDownload', [])).filter((x) => x !== b.fileId));
     await loadFiles();
     refreshAll();
     toast('PDF tersimpan offline');
@@ -1219,6 +1239,7 @@ setInterval(tickClocks, 1000);
 async function openSettings() {
   const url = await db.getMeta('serverUrl', '');
   const token = await db.getMeta('token', '');
+  const autoDl = await db.getMeta('autoDownload', 'all');
   const ctl = openSheet({
     title: 'Pengaturan',
     left: '<span></span>',
@@ -1238,6 +1259,17 @@ async function openSettings() {
     </div>
     <div class="group-foot js-status"></div>
     <div class="group"><button class="row" data-a="sync">${icons.sync} Sync Sekarang</button></div>
+    <div class="group-label">PDF di perangkat ini</div>
+    <div class="group">
+      <div class="row"><label>Unduh otomatis</label>
+        <select name="autoDl">
+          <option value="all" ${autoDl === 'all' ? 'selected' : ''}>Semua PDF</option>
+          <option value="reading" ${autoDl === 'reading' ? 'selected' : ''}>Yang sedang dibaca</option>
+          <option value="off" ${autoDl === 'off' ? 'selected' : ''}>Mati</option>
+        </select>
+      </div>
+    </div>
+    <div class="group-foot js-storage">PDF dari perangkat lain otomatis diunduh saat sync, supaya bisa dibaca offline.</div>
     <div class="group-label">Data</div>
     <div class="group">
       <button class="row" data-a="export">Ekspor cadangan (JSON)</button>
@@ -1247,12 +1279,16 @@ async function openSettings() {
     <div class="muted" style="font-size:13px">Shiori menyimpan data di perangkat ini dan menyalinnya ke server kamu. File PDF tidak ikut dalam cadangan JSON.</div>`;
   const showStatus = async () => { ctl.body.querySelector('.js-status').innerHTML = await statusLine(); };
   showStatus();
+  navigator.storage?.estimate?.().then(({ usage }) => {
+    if (usage) ctl.body.querySelector('.js-storage').textContent += ` Penyimpanan terpakai: ${fmtSize(usage)}.`;
+  }).catch(() => {});
   const saveFields = async () => {
     const u = ctl.body.querySelector('[name=url]').value.trim().replace(/\/$/, '');
     const tk = ctl.body.querySelector('[name=token]').value.trim();
     const changedServer = u !== url;
     await db.setMeta('serverUrl', u === location.origin ? '' : u);
     await db.setMeta('token', tk);
+    await db.setMeta('autoDownload', ctl.body.querySelector('[name=autoDl]').value);
     if (changedServer) await db.setMeta('lastSeq', 0); // server lain: tarik ulang semuanya
     return tk;
   };

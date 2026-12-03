@@ -123,6 +123,36 @@ async function doSync(onApplied, hooks) {
     }
   }
   if (pending.length) hooks.onUpload?.(fileError ? 'error' : 'done', pending.length, fileError);
+
+  // 5. unduh PDF otomatis supaya bisa dibaca offline (pengaturan per perangkat)
+  const auto = await db.getMeta('autoDownload', 'all');
+  if (auto !== 'off') {
+    const skip = new Set(await db.getMeta('noAutoDownload', []));
+    const have = new Set((await db.getAll('files')).filter((f) => f.blob).map((f) => f.id));
+    const want = (await db.getAll('books')).filter((b) => !b.deleted && b.fileId && !have.has(b.fileId)
+      && !skip.has(b.fileId) && (auto === 'all' || b.status === 'reading'));
+    let got = 0;
+    if (want.length) hooks.onDownload?.('start', want.length);
+    for (const b of want) {
+      try {
+        const blob = await (await api(`/api/files/${b.fileId}`)).blob();
+        await db.put('files', { id: b.fileId, blob, name: b.fileName, uploaded: 1 });
+        got += 1;
+      } catch (e) {
+        if (e.status === 404) continue; // belum diunggah dari perangkat asalnya
+        fileError = fileError || e;
+        break;
+      }
+    }
+    if (want.length) hooks.onDownload?.('done', got);
+  }
+
+  // 6. buang salinan PDF yang bukunya sudah dihapus (hanya yang memang sudah ada di server)
+  const live = new Set((await db.getAll('books')).filter((b) => !b.deleted && b.fileId).map((b) => b.fileId));
+  for (const f of await db.getAll('files')) {
+    if (f.uploaded === 1 && !live.has(f.id)) await db.del('files', f.id);
+  }
+
   if (fileError) throw fileError;
 
   await db.setMeta('lastSyncAt', Date.now());
