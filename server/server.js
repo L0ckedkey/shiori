@@ -25,7 +25,7 @@ const GOOGLE_KEY = process.env.GOOGLE_BOOKS_KEY || '';
 const COVER_DIR = path.join(DATA_DIR, 'covers');
 const FILE_DIR = path.join(DATA_DIR, 'files');
 const MAX_PDF = Number(process.env.MAX_PDF_MB || 500) * 1024 * 1024;
-const TABLES = new Set(['books', 'sessions', 'notes', 'prefs']);
+const TABLES = new Set(['books', 'sessions', 'notes', 'prefs', 'collections']);
 const COVER_HOSTS = [
   'books.google.com', 'books.googleusercontent.com', 'covers.openlibrary.org',
 ];

@@ -45,9 +45,10 @@ sudo usermod -aG docker $USER
 ./config.sh --url https://github.com/<user>/<repo> --token <token-dari-halaman-itu> --labels exia --unattended
 sudo ./svc.sh install && sudo ./svc.sh start   # jalan otomatis sebagai service
 
-# 3. siapkan folder app: cukup .env dan folder data, kodenya diambil otomatis saat deploy
-sudo mkdir -p /opt/shiori/data && sudo chown -R $USER /opt/shiori && sudo chown 1000:1000 /opt/shiori/data
-nano /opt/shiori/.env    # isi RAK_TOKEN dan RAK_PORT
+# 3. folder app: default /home/hans/shiori (ubah APP_DIR di deploy.yml kalau beda).
+#    Isinya cukup .env dan folder data, kodenya diambil otomatis saat deploy.
+mkdir -p ~/shiori/data && sudo chown 1000:1000 ~/shiori/data
+nano ~/shiori/.env    # isi RAK_TOKEN dan RAK_PORT
 ```
 
 Setelah itu, setiap `git push` ke `main` otomatis menjalankan deploy. Progres dan log-nya bisa dilihat di tab **Actions**. Deploy juga bisa dijalankan manual dari tab itu (*Run workflow*).

@@ -1,14 +1,14 @@
 // Penyimpanan lokal (IndexedDB). Semua data hidup di sini dulu; server hanya salinan sync.
 
 const DB_NAME = 'rak';
-const STORES = ['books', 'sessions', 'notes', 'prefs', 'covers', 'files', 'meta'];
-export const SYNCED = ['books', 'sessions', 'notes', 'prefs'];
+const STORES = ['books', 'sessions', 'notes', 'prefs', 'collections', 'covers', 'files', 'meta'];
+export const SYNCED = ['books', 'sessions', 'notes', 'prefs', 'collections'];
 
 let dbp;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2);
+    const req = indexedDB.open(DB_NAME, 3);
     req.onupgradeneeded = () => {
       const db = req.result;
       for (const s of STORES) {

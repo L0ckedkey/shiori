@@ -12,12 +12,12 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', '
 const PALETTE = ['#8a5a44', '#3d5a80', '#6b705c', '#9c6644', '#5e548e', '#2a6f6f', '#a4508b', '#7f5539', '#495867', '#b5651d'];
 
 const S = {
-  books: [], sessions: [], notes: [], prefs: { id: 'main', yearlyGoal: 12 },
+  books: [], sessions: [], notes: [], collections: [], prefs: { id: 'main', yearlyGoal: 12 }, groupId: null,
   coverUrls: new Map(), localFiles: new Map(),
   view: 'home', filter: 'all', query: '', searching: false, year: new Date().getFullYear(),
   timer: null, timerOpen: false, syncing: false, syncError: '',
 };
-const STORE_OF = { books: 'books', sessions: 'sessions', notes: 'notes' };
+const STORE_OF = { books: 'books', sessions: 'sessions', notes: 'notes', collections: 'collections' };
 
 const app = document.getElementById('app');
 const layers = document.getElementById('layers');
@@ -72,8 +72,9 @@ function coverBg(b) {
 
 // ---------- data ----------
 async function load() {
-  const [books, sessions, notes, prefs, covers] = await Promise.all(['books', 'sessions', 'notes', 'prefs', 'covers'].map((s) => db.getAll(s)));
+  const [books, sessions, notes, prefs, covers, collections] = await Promise.all(['books', 'sessions', 'notes', 'prefs', 'covers', 'collections'].map((s) => db.getAll(s)));
   S.books = books.filter((r) => !r.deleted);
+  S.collections = collections.filter((r) => !r.deleted).sort((a, b) => a.name.localeCompare(b.name, 'id'));
   S.sessions = sessions.filter((r) => !r.deleted);
   S.notes = notes.filter((r) => !r.deleted);
   S.prefs = prefs.find((p) => p.id === 'main' && !p.deleted) || { id: 'main', yearlyGoal: 12 };
@@ -95,6 +96,7 @@ async function persist(store, rec) {
     const arr = S[STORE_OF[store]];
     const i = arr.findIndex((r) => r.id === saved.id);
     if (i >= 0) arr[i] = saved; else arr.push(saved);
+    if (store === 'collections') arr.sort((a, b) => a.name.localeCompare(b.name, 'id'));
   }
   refreshAll();
   scheduleSync();
@@ -181,7 +183,8 @@ function refreshAll() {
 }
 
 function render() {
-  app.innerHTML = S.view === 'stats' ? renderStats() : renderHome();
+  if (S.view === 'group' && !S.collections.some((c) => c.id === S.groupId)) S.view = 'home';
+  app.innerHTML = S.view === 'stats' ? renderStats() : S.view === 'all' ? renderAll() : S.view === 'group' ? renderGroup() : renderHome();
   app.insertAdjacentHTML('beforeend', renderMini());
   updateSyncBadge();
   tickClocks();
@@ -229,7 +232,10 @@ function renderHome() {
     <section class="section">
       <div class="section-head">
         <h2>Perpustakaan</h2>
-        <nav class="filters">${FILTERS.map(([k, v]) => `<button class="${S.filter === k ? 'on' : ''}" data-act="filter" data-v="${k}">${v}</button>`).join('')}</nav>
+        <div class="head-links">
+          <button class="text-btn" data-act="new-group">${icons.plus} Grup</button>
+          <button class="text-btn" data-act="all">Semua Buku ${icons.chevR}</button>
+        </div>
       </div>
       <div class="js-lib">${libraryHTML()}</div>
     </section>`;
@@ -253,18 +259,73 @@ function readingCard(b) {
     </div>`;
 }
 
-function libraryHTML() {
-  const q = S.query.trim().toLowerCase();
-  let list = S.books.slice();
-  if (S.searching && q) list = list.filter((b) => `${b.title} ${b.author || ''} ${b.isbn || ''}`.toLowerCase().includes(q));
-  else if (S.filter !== 'all') list = list.filter((b) => b.status === S.filter);
-  list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  if (!list.length) return `<div class="muted">${q ? 'Tidak ada yang cocok.' : 'Belum ada buku di sini.'}</div>`;
-  return `<div class="grid">${list.map((b) => `
+const byNewest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
+const groupOf = (b) => (b.collectionId && S.collections.some((c) => c.id === b.collectionId) ? b.collectionId : null);
+const groupName = (id) => S.collections.find((c) => c.id === id)?.name || '';
+
+const bookTile = (b) => `
     <button class="tile" data-act="open" data-id="${b.id}" aria-label="${esc(b.title)}">
       ${cover(b)}
       <div class="tile-meta">${tileMeta(b)}</div>
-    </button>`).join('')}</div>`;
+    </button>`;
+
+function miniCover(b) {
+  const url = b.coverId && S.coverUrls.get(b.coverId);
+  if (url) return `<img class="mini" src="${url}" alt="">`;
+  return `<span class="mini" style="background:${PALETTE[hash(b.title || '?') % PALETTE.length]}"></span>`;
+}
+
+function groupTile(c) {
+  const books = S.books.filter((b) => groupOf(b) === c.id).sort(byNewest);
+  return `
+    <button class="tile group-tile" data-act="group" data-id="${c.id}" aria-label="${esc(c.name)}">
+      <div class="group-cover"><div class="group-grid">${[0, 1, 2, 3].map((i) => (books[i] ? miniCover(books[i]) : '<span class="mini blank"></span>')).join('')}</div></div>
+      <div class="group-name">${esc(c.name)}</div>
+      <div class="tile-meta">${books.length} buku</div>
+    </button>`;
+}
+
+// beranda: grup dulu, lalu buku yang tidak punya grup. Saat mencari: semua buku yang cocok.
+function libraryHTML() {
+  const q = S.query.trim().toLowerCase();
+  if (S.searching && q) {
+    const list = S.books.filter((b) => `${b.title} ${b.author || ''} ${b.isbn || ''}`.toLowerCase().includes(q)).sort(byNewest);
+    return list.length ? `<div class="grid">${list.map(bookTile).join('')}</div>` : '<div class="muted">Tidak ada yang cocok.</div>';
+  }
+  const loose = S.books.filter((b) => !groupOf(b)).sort(byNewest);
+  if (!S.collections.length && !loose.length) return '<div class="muted">Belum ada buku di sini.</div>';
+  return `<div class="grid">${S.collections.map(groupTile).join('')}${loose.map(bookTile).join('')}</div>`;
+}
+
+function renderAll() {
+  let list = S.books.slice().sort(byNewest);
+  if (S.filter !== 'all') list = list.filter((b) => b.status === S.filter);
+  return `
+    <div class="toolbar">
+      <button class="text-btn" data-act="home">${icons.back} Bacaan</button>
+      <span class="spacer"></span>
+      <button class="icon-btn filled" data-act="add" aria-label="Tambah buku">${icons.plus}</button>
+    </div>
+    <h1 class="large-title">Semua Buku</h1>
+    <nav class="filters" style="margin:-8px 0 22px">${FILTERS.map(([k, v]) => `<button class="${S.filter === k ? 'on' : ''}" data-act="filter" data-v="${k}">${v}</button>`).join('')}</nav>
+    ${list.length ? `<div class="grid">${list.map((b) => bookTile(b)).join('')}</div>` : '<div class="muted">Belum ada buku di sini.</div>'}`;
+}
+
+function renderGroup() {
+  const c = S.collections.find((x) => x.id === S.groupId);
+  const list = S.books.filter((b) => groupOf(b) === c.id).sort(byNewest);
+  return `
+    <div class="toolbar">
+      <button class="text-btn" data-act="home">${icons.back} Bacaan</button>
+      <span class="spacer"></span>
+      <button class="icon-btn" data-act="group-add" aria-label="Atur buku di grup">${icons.plus}</button>
+      <button class="icon-btn" data-act="group-menu" aria-label="Opsi grup">${icons.more}</button>
+    </div>
+    <h1 class="large-title" style="margin-bottom:4px">${esc(c.name)}</h1>
+    <div class="view-sub">${list.length} buku</div>
+    ${list.length ? `<div class="grid">${list.map(bookTile).join('')}</div>`
+      : `<div class="empty" style="padding-top:8vh"><h3>Grup ini masih kosong</h3><p>Pilih buku yang mau dimasukkan ke grup ini.</p>
+          <button class="pill-btn" data-act="group-add">${icons.plus} Tambah Buku</button></div>`}`;
 }
 
 function tileMeta(b) {
@@ -376,6 +437,17 @@ const actions = {
     if (S.searching) document.querySelector('.js-q')?.focus();
   },
   stats() { S.view = 'stats'; S.year = new Date().getFullYear(); render(); window.scrollTo(0, 0); },
+  all() { S.view = 'all'; render(); window.scrollTo(0, 0); },
+  group(el) { S.view = 'group'; S.groupId = el.dataset.id; render(); window.scrollTo(0, 0); },
+  'new-group': () => openNameSheet({
+    title: 'Grup Baru', placeholder: 'Nama grup, mis. Majalah', save: async (name) => {
+      const c = await persist('collections', { id: db.uid(), name });
+      S.view = 'group'; S.groupId = c.id; render(); window.scrollTo(0, 0);
+      openGroupPicker(c.id);
+    },
+  }),
+  'group-add': () => openGroupPicker(S.groupId),
+  'group-menu': () => openGroupMenu(S.groupId),
   home() { S.view = 'home'; render(); window.scrollTo(0, 0); },
   settings: () => openSettings(),
   add: () => openAdd(),
@@ -444,6 +516,100 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && sheets.length) sheets[sheets.length - 1].close();
 });
 
+// ---------- grup ----------
+function openNameSheet({ title, value = '', placeholder = '', save }) {
+  const ctl = openSheet({
+    title,
+    left: '<button class="text-btn" data-a="cancel">Batal</button>',
+    right: '<button class="text-btn strong" data-a="save">Simpan</button>',
+  });
+  ctl.body.innerHTML = `<div class="group"><div class="row"><input name="name" value="${esc(value)}" placeholder="${esc(placeholder)}" style="text-align:left" autocapitalize="words" autocomplete="off" enterkeyhint="done"></div></div>`;
+  const input = ctl.body.querySelector('input');
+  const doSave = async () => {
+    const name = input.value.trim();
+    if (!name) { toast('Nama grup belum diisi'); input.focus(); return; }
+    ctl.close();
+    await save(name);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSave(); });
+  on(ctl, { cancel: () => ctl.close(), save: doSave });
+  setTimeout(() => input.focus(), 350);
+}
+
+function openGroupMenu(gid) {
+  const c = S.collections.find((x) => x.id === gid);
+  if (!c) return;
+  const ctl = openSheet({ title: c.name, right: '<button class="text-btn" data-a="close">Tutup</button>', left: '<span></span>' });
+  ctl.body.innerHTML = `
+    <div class="group">
+      <button class="row" data-a="books">Atur buku di grup ini</button>
+      <button class="row" data-a="rename">Ganti nama</button>
+    </div>
+    <div class="group"><button class="row danger" data-a="delete">Hapus grup</button></div>
+    <div class="group-foot" style="margin-top:-14px">Menghapus grup tidak menghapus bukunya. Bukunya kembali tampil di beranda.</div>`;
+  on(ctl, {
+    close: () => ctl.close(),
+    books() { ctl.close(); openGroupPicker(gid); },
+    rename() {
+      ctl.close();
+      openNameSheet({ title: 'Ganti Nama Grup', value: c.name, save: (name) => persist('collections', { ...c, name }) });
+    },
+    async delete() {
+      if (!confirm(`Hapus grup "${c.name}"? Bukunya tidak ikut terhapus.`)) return;
+      for (const b of S.books.filter((x) => groupOf(x) === gid)) await persist('books', { ...b, collectionId: null });
+      await remove('collections', c);
+      ctl.close();
+      S.view = 'home';
+      refreshAll();
+      scheduleSync();
+      toast('Grup dihapus');
+    },
+  });
+}
+
+function openGroupPicker(gid) {
+  const c = S.collections.find((x) => x.id === gid);
+  if (!c) return;
+  const sel = new Set(S.books.filter((b) => groupOf(b) === gid).map((b) => b.id));
+  const rank = (b) => (sel.has(b.id) ? 0 : groupOf(b) ? 2 : 1);
+  const list = S.books.slice().sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title, 'id'));
+  const ctl = openSheet({
+    title: c.name,
+    left: '<button class="text-btn" data-a="cancel">Batal</button>',
+    right: '<button class="text-btn strong" data-a="save">Simpan</button>',
+  });
+  ctl.body.innerHTML = list.length ? `
+    <div class="group-foot" style="margin:0 16px 10px">Pilih buku untuk grup ini. Buku yang sudah ada di grup lain akan dipindahkan.</div>
+    <div class="group">${list.map((b) => `
+      <button class="pick-row" data-a="toggle" data-id="${b.id}">
+        <span class="pick-thumb">${miniCover(b)}</span>
+        <span class="pick-txt"><span class="t">${esc(b.title)}</span><span class="s">${groupOf(b) && groupOf(b) !== gid ? `di grup ${esc(groupName(groupOf(b)))}` : esc(b.author || '')}</span></span>
+        <span class="check ${sel.has(b.id) ? 'on' : ''}">${icons.check}</span>
+      </button>`).join('')}</div>` : '<div class="muted">Belum ada buku.</div>';
+  on(ctl, {
+    cancel: () => ctl.close(),
+    toggle(el) {
+      const id = el.dataset.id;
+      if (sel.has(id)) sel.delete(id); else sel.add(id);
+      el.querySelector('.check').classList.toggle('on', sel.has(id));
+    },
+    async save() {
+      ctl.close();
+      for (const b of S.books.slice()) {
+        const inG = groupOf(b) === gid;
+        if (sel.has(b.id) && !inG) await persist('books', { ...b, collectionId: gid });
+        else if (!sel.has(b.id) && inG) await persist('books', { ...b, collectionId: null });
+      }
+    },
+  });
+}
+
+function groupOptions(current, withNew) {
+  return `<option value="" ${!current ? 'selected' : ''}>Tanpa grup</option>
+    ${S.collections.map((c) => `<option value="${c.id}" ${current === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+    ${withNew ? '<option value="__new">+ Grup baru…</option>' : ''}`;
+}
+
 // ---------- detail buku ----------
 function openBook(id) {
   let tab = 'notes';
@@ -501,7 +667,21 @@ function openBook(id) {
     },
   });
   ctl.el.addEventListener('change', (e) => {
-    if (e.target.matches('.status-select')) setStatus(id, e.target.value);
+    if (e.target.matches('.group-select')) {
+      const v = e.target.value;
+      if (v === '__new') {
+        e.target.value = groupOf(byId(id)) || '';
+        openNameSheet({
+          title: 'Grup Baru', placeholder: 'Nama grup', save: async (name) => {
+            const c = await persist('collections', { id: db.uid(), name });
+            await persist('books', { ...byId(id), collectionId: c.id });
+            toast(`Dimasukkan ke grup "${name}"`);
+          },
+        });
+      } else {
+        persist('books', { ...byId(id), collectionId: v || null });
+      }
+    } else if (e.target.matches('.status-select')) setStatus(id, e.target.value);
   });
 }
 
@@ -515,9 +695,12 @@ function detailHTML(b, tab) {
       <div class="detail-info">
         <h2>${esc(b.title)}</h2>
         ${b.author ? `<div class="author">${esc(b.author)}</div>` : ''}
-        <select class="status-select" aria-label="Status">
-          ${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${b.status === k ? 'selected' : ''}>${v}</option>`).join('')}
-        </select>
+        <div class="pill-row">
+          <select class="status-select" aria-label="Status">
+            ${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${b.status === k ? 'selected' : ''}>${v}</option>`).join('')}
+          </select>
+          <select class="status-select group-select" aria-label="Grup">${groupOptions(groupOf(b), true)}</select>
+        </div>
         <button class="progress-tap" data-a="progress">
           <div class="progress"><i style="width:${p}%"></i></div>
           <div class="progress-label">${b.totalPages ? `<b>Hal. ${num(b.currentPage)}</b> dari ${num(b.totalPages)} · ${p}%` : `<b>Hal. ${num(b.currentPage)}</b>`}</div>
@@ -635,6 +818,7 @@ function openEditor(book, { prefill = {}, coverCandidates = [], onSaved } = {}) 
       <div class="row"><label>Status</label>
         <select name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       </div>
+      ${S.collections.length ? `<div class="row"><label>Grup</label><select name="collectionId">${groupOptions(f.collectionId && S.collections.some((c) => c.id === f.collectionId) ? f.collectionId : (isNew && S.view === 'group' ? S.groupId : ''), false)}</select></div>` : ''}
     </div>
     <div class="group">
       ${field('publisher', 'Penerbit', f.publisher)}
@@ -687,6 +871,7 @@ function openEditor(book, { prefill = {}, coverCandidates = [], onSaved } = {}) 
         title, author: v('author'), totalPages: Math.max(0, parseInt(v('totalPages'), 10) || 0), status,
         publisher: v('publisher'), year: v('year'), isbn: v('isbn').replace(/[^0-9Xx]/g, ''), description: v('description'),
       };
+      if (ctl.body.querySelector('[name=collectionId]')) rec.collectionId = v('collectionId') || null;
       if (status === 'reading' && !rec.startedAt) rec.startedAt = Date.now();
       if (status === 'finished') { rec.finishedAt = rec.finishedAt || Date.now(); if (rec.totalPages) rec.currentPage = rec.totalPages; }
       else rec.finishedAt = null;
@@ -1006,6 +1191,7 @@ async function addPdfFiles(files, targetId) {
       await persist('books', {
         id: db.uid(), title: info.title || titleFromFileName(f.name), author: info.author, totalPages: info.pages,
         currentPage: 0, status: 'want', fileId, fileName: f.name, fileSize: f.size, coverId,
+        collectionId: S.view === 'group' ? S.groupId : null,
       });
       ok += 1;
     } catch (e) {
