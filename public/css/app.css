@@ -416,3 +416,13 @@ input[type=number] { -moz-appearance: textfield; }
 .check { flex: none; width: 24px; height: 24px; border-radius: 12px; border: 1.5px solid var(--label-3); display: grid; place-items: center; color: transparent; }
 .check.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .check svg { width: 15px; height: 15px; stroke-width: 2.6; }
+
+/* ---------- tarik untuk refresh ---------- */
+.ptr {
+  position: fixed; top: calc(var(--top) + 6px); left: 50%; z-index: 30; width: 36px; height: 36px; border-radius: 18px;
+  display: grid; place-items: center; background: var(--surface); color: var(--label-2); opacity: 0; pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15), 0 0 0 0.5px var(--sep); transform: translate(-50%, -44px);
+}
+.ptr svg { width: 20px; height: 20px; }
+.ptr.ready { color: var(--accent); }
+.ptr.spinning svg { animation: spin .8s linear infinite; }

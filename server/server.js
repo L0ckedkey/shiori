@@ -323,15 +323,26 @@ function serveStatic(req, res, pathname) {
   const file = path.join(PUBLIC_DIR, path.normalize(p));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, { error: 'forbidden' });
   fs.stat(file, (err, st) => {
-    const target = !err && st.isFile() ? file : path.join(PUBLIC_DIR, 'index.html');
-    const ext = path.extname(target);
-    const noCache = ext === '.html' || target.endsWith('sw.js') || ext === '.webmanifest';
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600',
-      'X-Content-Type-Options': 'nosniff',
+    const isFile = !err && st.isFile();
+    const target = isFile ? file : path.join(PUBLIC_DIR, 'index.html');
+    fs.stat(target, (err2, tst) => {
+      if (err2) return send(res, 404, { error: 'not found' });
+      const ext = path.extname(target);
+      // vendor & ikon jarang berubah: boleh di-cache. Kode app selalu dicek ulang (murah karena ada 304).
+      const longCache = /^\/(vendor|icons)\//.test(p);
+      const lastMod = new Date(Math.floor(tst.mtimeMs / 1000) * 1000).toUTCString();
+      const headers = {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': longCache ? 'public, max-age=86400' : 'no-cache',
+        'Last-Modified': lastMod,
+        'X-Content-Type-Options': 'nosniff',
+      };
+      const since = Date.parse(req.headers['if-modified-since'] || '');
+      if (since && since >= Date.parse(lastMod)) { res.writeHead(304, headers); return res.end(); }
+      res.writeHead(200, headers);
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(target).pipe(res);
     });
-    fs.createReadStream(target).pipe(res);
   });
 }
 

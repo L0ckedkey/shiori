@@ -1544,6 +1544,68 @@ async function importData(file) {
   }
 }
 
+// ---------- tarik ke bawah untuk refresh (layar sentuh) ----------
+// Sync data + cek versi app baru. Hanya aktif di halaman utama saat posisi paling atas.
+const PTR_TRIGGER = 70;
+const PTR_MAX = 120;
+const ptrEl = document.createElement('div');
+ptrEl.className = 'ptr';
+ptrEl.innerHTML = icons.sync;
+document.body.appendChild(ptrEl);
+let ptrStart = null;
+let ptrDist = 0;
+let ptrBusy = false;
+
+const ptrBlocked = () => ptrBusy || sheets.length || S.timerOpen || document.querySelector('.reader, .timer-view') || window.scrollY > 0;
+function ptrSet(d, animate) {
+  ptrDist = d;
+  const t = animate ? 'transform .25s ease, opacity .25s ease' : 'none';
+  ptrEl.style.transition = t;
+  app.style.transition = animate ? 'transform .25s ease' : 'none';
+  ptrEl.style.transform = `translate(-50%, ${d - 44}px) rotate(${d * 3}deg)`;
+  ptrEl.style.opacity = Math.min(1, d / PTR_TRIGGER);
+  ptrEl.classList.toggle('ready', d >= PTR_TRIGGER);
+  app.style.transform = d ? `translateY(${d * 0.55}px)` : '';
+}
+
+window.addEventListener('touchstart', (e) => {
+  ptrStart = !ptrBlocked() && e.touches.length === 1 ? e.touches[0].clientY : null;
+}, { passive: true });
+window.addEventListener('touchmove', (e) => {
+  if (ptrStart == null) return;
+  const dy = e.touches[0].clientY - ptrStart;
+  if (window.scrollY > 0) { ptrStart = null; ptrSet(0, true); return; }
+  ptrSet(dy > 0 ? Math.min(PTR_MAX, dy * 0.5) : 0, false);
+}, { passive: true });
+window.addEventListener('touchend', async () => {
+  if (ptrStart == null) return;
+  ptrStart = null;
+  if (ptrDist < PTR_TRIGGER) { ptrSet(0, true); return; }
+  ptrBusy = true;
+  ptrSet(60, true);
+  ptrEl.classList.add('spinning');
+  try { await pullRefresh(); } finally {
+    ptrEl.classList.remove('spinning');
+    ptrBusy = false;
+    ptrSet(0, true);
+  }
+});
+
+async function pullRefresh() {
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  const before = reg?.active?.scriptURL && (await caches.keys().catch(() => [])).join();
+  await Promise.all([runSync(true), reg?.update().catch(() => {})]);
+  // ada versi app baru? tunggu sebentar sampai terpasang lalu muat ulang
+  if (reg && (reg.installing || reg.waiting)) {
+    toast('Memperbarui Shiori…');
+    await new Promise((r) => setTimeout(r, 1500));
+    location.reload();
+    return;
+  }
+  const after = (await caches.keys().catch(() => [])).join();
+  if (before && after && before !== after) location.reload();
+}
+
 // ---------- mulai ----------
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;

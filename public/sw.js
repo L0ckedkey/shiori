@@ -2,7 +2,7 @@
 // /api/* tidak pernah di-cache: data hidup di IndexedDB.
 // PDF.js (vendor/pdfjs) ikut ter-cache otomatis saat pertama kali dipakai.
 
-const CACHE = 'shiori-shell-v5';
+const CACHE = 'shiori-shell-v6';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/sync.js', 'js/scanner.js', 'js/icons.js', 'js/pdf.js', 'js/reader.js',
@@ -10,7 +10,9 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
